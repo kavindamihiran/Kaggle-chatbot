@@ -6,7 +6,9 @@ import { IconClose, IconExternal } from "./Icons";
 const CELL_1 = `# Cell 1: install dependencies & download the model
 !pip uninstall -y llama-cpp-python
 !pip install pyngrok openai huggingface_hub -q
-!pip install llama-cpp-python[server] --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu121 -q --no-cache-dir
+# The cu130 wheels match Kaggle's CUDA 13. --only-binary stops pip from
+# building a newer source release without GPU support.
+!pip install "llama-cpp-python[server]" --only-binary llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu130 -q --no-cache-dir
 
 from huggingface_hub import hf_hub_download
 
@@ -27,8 +29,7 @@ API_KEY = "your-secret-api-key"    # any password you choose
 ngrok.set_auth_token(NGROK_TOKEN)
 ngrok.kill()
 
-public_url = ngrok.connect(8000)
-public_url_str = str(public_url).replace('"', '')
+public_url_str = ngrok.connect(8000).public_url
 
 print("=" * 60)
 print("API URL:", public_url_str)

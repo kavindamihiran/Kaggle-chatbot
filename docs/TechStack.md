@@ -7,8 +7,8 @@ one was chosen.
 
 | Layer | Technology | Version |
 | ----- | ---------- | ------- |
-| Framework | Next.js (App Router) | 16.1.6 |
-| UI library | React | 19.2.3 |
+| Framework | Next.js (App Router) | 16.5.3 |
+| UI library | React | 19.3.1 |
 | Language | TypeScript | 5.x |
 | Styling | Plain CSS with custom properties | n/a |
 | Linting | ESLint with `eslint-config-next` | 9.x |

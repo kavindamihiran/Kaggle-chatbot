@@ -62,9 +62,9 @@ and API key to `localStorage` under `kaggle-api-url` and `kaggle-api-key`, and
 `page.tsx` reads them back on mount. They are sent to the proxy with every
 request and are never persisted server side.
 
-The route handler falls back to `process.env.API_KEY` when the client sends no
-key, which lets a self hosted deployment ship a shared key without changing the
-client.
+The route handler never adds a key of its own. The caller chooses the backend
+URL, so a key read from the server environment would be sent to whatever host
+the caller names.
 
 ## Component structure
 
