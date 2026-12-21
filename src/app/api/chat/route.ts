@@ -1,8 +1,14 @@
 import { NextRequest } from "next/server";
+import { INVALID_BACKEND_URL, resolveBackendUrl } from "@/lib/backend";
+
+// The first reply after a model loads can take two minutes, while the notebook
+// compiles GPU code.
+const UPSTREAM_TIMEOUT_MS = 180_000;
+export const maxDuration = 300;
 
 export async function POST(req: NextRequest) {
   try {
-    const { messages, apiUrl, apiKey: clientApiKey } = await req.json();
+    const { messages, apiUrl, apiKey = "", model = "" } = await req.json();
 
     if (!apiUrl) {
       return new Response(
@@ -14,16 +20,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = clientApiKey || process.env.API_KEY || "";
-
-    let baseUrl = apiUrl.replace(/\/+$/, "");
-    if (!baseUrl.endsWith("/v1")) {
-      baseUrl += "/v1";
+    const baseUrl = resolveBackendUrl(apiUrl);
+    if (!baseUrl) {
+      return new Response(JSON.stringify({ error: INVALID_BACKEND_URL }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
     }
 
-    // Abort if the upstream model server doesn't respond within 55 s
+    // Abort if the upstream model server doesn't start to respond in time
     const upstream = new AbortController();
-    const upstreamTimeout = setTimeout(() => upstream.abort(), 55000);
+    const upstreamTimeout = setTimeout(() => upstream.abort(), UPSTREAM_TIMEOUT_MS);
 
     let response: Response;
     try {
@@ -33,20 +40,22 @@ export async function POST(req: NextRequest) {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
           "ngrok-skip-browser-warning": "true",
-          "User-Agent": "QwenChatBot/1.0",
+          "User-Agent": "KaggleChatbot/1.0",
         },
         signal: upstream.signal,
+        redirect: "error",
         body: JSON.stringify({
-          model: "qwen2.5-coder-14b-instruct",
+          model,
           messages: [
             {
               role: "system",
               content:
-                "You are a helpful AI assistant powered by Qwen2.5-Coder-14B. You are knowledgeable, concise, and friendly. Format your responses using markdown when appropriate.",
+                "You are a helpful AI assistant. You are knowledgeable, concise, and friendly. Format your responses using markdown when appropriate.",
             },
             ...messages,
           ],
-          max_tokens: 2048,
+          max_tokens: 4096,
+          ...thinkingOptions(model),
           temperature: 0.7,
           stream: true,
         }),
@@ -58,7 +67,7 @@ export async function POST(req: NextRequest) {
       return new Response(
         JSON.stringify({
           error: isTimeout
-            ? "Model server timed out (55 s). Make sure your Kaggle notebook is still running."
+            ? "Model server timed out (3 min). Make sure your Kaggle notebook is still running."
             : `Cannot reach the model server: ${
                 fetchErr instanceof Error ? fetchErr.message : "unknown error"
               }`,
@@ -116,71 +125,39 @@ export async function POST(req: NextRequest) {
     // Transform the upstream SSE into a clean text stream
     const reader = body.getReader();
     const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
     let buffer = "";
-    let streamDone = false;
 
     const stream = new ReadableStream({
       async pull(controller) {
-        if (streamDone) {
-          controller.close();
-          return;
-        }
-
-        try {
+        // The runtime only calls pull() again after something is enqueued, so
+        // keep reading past chunks that carry no text (role deltas, keep-alive
+        // pings, partial lines). Returning early would stall the reply.
+        while (true) {
           const { done, value } = await reader.read();
+          buffer += done
+            ? decoder.decode()
+            : decoder.decode(value, { stream: true });
 
-          if (done) {
-            // Flush any remaining buffer
-            if (buffer.trim()) {
-              processBuffer(buffer, controller);
-            }
+          const lines = buffer.split("\n");
+          // Keep the last (possibly incomplete) line until more data arrives
+          buffer = done ? "" : lines.pop() || "";
+
+          const { text, finished } = parseLines(lines);
+          if (text) controller.enqueue(encoder.encode(text));
+
+          if (done || finished) {
+            // Close on [DONE] instead of waiting for the upstream connection,
+            // which ngrok often keeps alive.
+            if (finished) reader.cancel().catch(() => {});
             controller.close();
             return;
           }
-
-          buffer += decoder.decode(value, { stream: true });
-
-          // Process complete lines from the buffer
-          const lines = buffer.split("\n");
-          // Keep the last (possibly incomplete) line in the buffer
-          buffer = lines.pop() || "";
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed || !trimmed.startsWith("data: ")) continue;
-
-            const data = trimmed.slice(6);
-            if (data === "[DONE]") {
-              // Model finished, so close the stream immediately instead of
-              // waiting for the upstream HTTP connection to close
-              // (ngrok / vLLM often keep the connection alive).
-              streamDone = true;
-              reader.cancel().catch(() => {});
-              controller.close();
-              return;
-            }
-
-            try {
-              const parsed = JSON.parse(data);
-              const token =
-                parsed.choices?.[0]?.delta?.content ||
-                parsed.choices?.[0]?.text ||
-                "";
-              if (token) {
-                controller.enqueue(new TextEncoder().encode(token));
-              }
-            } catch {
-              // Skip malformed JSON
-            }
-          }
-        } catch (err) {
-          if (!streamDone) {
-            controller.error(err);
-          }
+          if (text) return;
         }
       },
-      cancel() {
-        reader.cancel();
+      cancel(reason) {
+        return reader.cancel(reason);
       },
     });
 
@@ -204,25 +181,33 @@ export async function POST(req: NextRequest) {
   }
 }
 
-function processBuffer(
-  buffer: string,
-  controller: ReadableStreamDefaultController,
-) {
-  const lines = buffer.split("\n");
+/**
+ * Keep thinking short, since it can take minutes on a T4 before any text
+ * appears. gpt-oss and Muse always think, so they get the lowest effort. Other
+ * models can turn it off. Send only one setting: Qwen4 rejects both together.
+ */
+function thinkingOptions(model: unknown) {
+  return /gpt-oss|muse/i.test(String(model))
+    ? { reasoning_effort: "low" }
+    : { chat_template_kwargs: { enable_thinking: false } };
+}
+
+/** Collect the text carried by complete SSE lines, stopping at [DONE]. */
+function parseLines(lines: string[]): { text: string; finished: boolean } {
+  let text = "";
   for (const line of lines) {
     const trimmed = line.trim();
-    if (!trimmed || !trimmed.startsWith("data: ")) continue;
+    if (!trimmed.startsWith("data: ")) continue;
+
     const data = trimmed.slice(6);
-    if (data === "[DONE]") continue;
+    if (data === "[DONE]") return { text, finished: true };
+
     try {
-      const parsed = JSON.parse(data);
-      const token =
-        parsed.choices?.[0]?.delta?.content || parsed.choices?.[0]?.text || "";
-      if (token) {
-        controller.enqueue(new TextEncoder().encode(token));
-      }
+      const choice = JSON.parse(data).choices?.[0];
+      text += choice?.delta?.content || choice?.text || "";
     } catch {
-      // skip
+      // Skip malformed JSON
     }
   }
+  return { text, finished: false };
 }

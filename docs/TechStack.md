@@ -7,14 +7,15 @@ one was chosen.
 
 | Layer | Technology | Version |
 | ----- | ---------- | ------- |
-| Framework | Next.js (App Router) | 16.1.6 |
-| UI library | React | 19.2.3 |
+| Framework | Next.js (App Router) | 16.5.3 |
+| UI library | React | 19.3.1 |
 | Language | TypeScript | 5.x |
 | Styling | Plain CSS with custom properties | n/a |
 | Linting | ESLint with `eslint-config-next` | 9.x |
 | Runtime | Node.js | 20 or newer |
 | Package manager | npm | 10 or newer |
-| Model | Qwen2.5-Coder-14B-Instruct | n/a |
+| Models | Qwen4 35B, gpt-oss 20B, Gemma 4 26B, and any other GGUF | n/a |
+| Model server | llama.cpp `llama-server`, CUDA 12.8 build | b13584 |
 | Model host | Kaggle notebook on a free T4 GPU | n/a |
 | Tunnel | ngrok | n/a |
 | Frontend host | Vercel | n/a |
@@ -49,13 +50,16 @@ with `stream: true` and pipes the response straight back to the browser.
 
 The proxy exists for three reasons. It avoids browser CORS restrictions against
 the ngrok host, it lets us attach the `ngrok-skip-browser-warning` header that
-the free ngrok tier requires, and it enforces a 55 second upstream timeout so a
+the free ngrok tier requires, and it enforces a three minute upstream timeout so a
 sleeping Kaggle notebook fails with a clear message instead of hanging.
 
 ## Model backend
 
-The model is **Qwen2.5-Coder-14B-Instruct**, served from a Kaggle notebook on
-the free T4 GPU tier behind an ngrok tunnel. It speaks the OpenAI chat
+The models run in a Kaggle notebook on the free T4 x2 GPU tier behind an ngrok
+tunnel. The official `llama-server` build runs in router mode: it lists every
+model in the notebook, keeps one in GPU memory, and swaps them on request. The
+version is pinned to the CUDA 12.8 build because the 13.5 build crashes on
+Kaggle's CUDA 13.0 driver. It speaks the OpenAI chat
 completions protocol, which is why the proxy can stay so small. Each user brings
 their own backend URL and key, entered through the settings dialog and kept in
 `localStorage` under `kaggle-api-url` and `kaggle-api-key`. Nothing is stored on

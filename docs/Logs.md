@@ -9,6 +9,48 @@ what changed along with why.
 
 ---
 
+## 2026-12-22 | Several models with a picker
+
+The notebook now serves a list of current models instead of only
+Qwen2.5-Coder-14B, and the chat header switches between them. The defaults are
+Qwen4 35B, gpt-oss 20B and Gemma 4 26B, chosen because each writes about 40
+tokens per second or more on Kaggle's T4 x2.
+
+- Replaced `llama-cpp-python` with the official `llama-server`, which supports
+  newer models and can swap them while running.
+- Raised the upstream timeout from 55 seconds to three minutes. The first reply
+  after a model loads compiles GPU code and can exceed the old limit.
+- Turned thinking off, or to low where a model has no off switch.
+- Renamed the app from Qwen AI Chat to Kaggle AI Chat, since it is no longer tied
+  to Qwen.
+
+## 2026-12-22 | Dependency refresh and backend repair
+
+Upgraded Next.js to 16.5.3 and React to 19.3.1, which clears every advisory
+`npm audit` reported.
+
+Repaired the Kaggle notebook cells, which had stopped working:
+
+- Kaggle images now ship CUDA 13, so the install cell uses the `cu130` wheel
+  index. The CUDA 12 builds fail to load there.
+- `--only-binary` keeps pip on the prebuilt GPU wheel. PyPI carries a newer
+  source only release that pip would otherwise prefer.
+- The tunnel cell prints a URL that can be pasted into Settings, rather than the
+  description of the tunnel object.
+
+Fixed four bugs in the app:
+
+- Replies stalled when the model server sent an event with no text or split a
+  line across chunks.
+- Clearing the chat during a reply crashed the page.
+- HTML in a message was rendered as markup, which could run script on the page
+  that stores the API key. It is now escaped.
+- The proxy no longer falls back to `process.env.API_KEY`. The caller picks the
+  backend URL, so that key could be sent to any host.
+
+The proxy now only calls ngrok and Cloudflare tunnel hosts, plus any listed in
+`ALLOWED_API_HOSTS`. It used to call any address it was given.
+
 ## 2026-09-09 | Discord webhook verified
 
 Confirmed the notification pipeline end to end. The webhook URL was initially

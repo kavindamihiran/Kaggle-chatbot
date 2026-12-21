@@ -10,8 +10,8 @@ a Kaggle notebook holds the model.
   Browser                    Vercel                      Kaggle
 +-------------+         +----------------+         +-------------------+
 |             |  POST   |                |  POST   |                   |
-|  page.tsx   +-------->+  /api/chat     +-------->+  Qwen2.5-Coder    |
-|  chat UI    |         |  route handler |         |  14B + ngrok      |
+|  page.tsx   +-------->+  /api/chat     +-------->+  llama-server     |
+|  chat UI    |         |  route handler |         |  models + ngrok   |
 |             +<--------+                +<--------+                   |
 +------+------+  stream +----------------+  stream +-------------------+
        |
@@ -25,18 +25,30 @@ a Kaggle notebook holds the model.
 1. The user types a message. `src/app/page.tsx` appends it to the local
    `messages` array and renders it immediately, so the UI never waits on the
    network to feel responsive.
-2. The page posts `{ messages, apiUrl, apiKey }` to `/api/chat`. The URL and key
+2. The page posts `{ messages, apiUrl, apiKey, model }` to `/api/chat`. The URL and key
    come from `localStorage`, not from the server.
 3. The route handler validates that `apiUrl` is present, normalises it by
    stripping trailing slashes and appending `/v1` if missing, then issues an
    OpenAI compatible `POST /v1/chat/completions` to the model server.
-4. The upstream request carries a 55 second `AbortController` timeout, a bearer
+4. The upstream request carries a three minute `AbortController` timeout, a bearer
    token, and the `ngrok-skip-browser-warning` header that the free ngrok tier
    requires before it will return content instead of an interstitial page.
 5. The model streams server sent events back. The route handler forwards that
    stream to the browser without buffering it.
 6. The page reads the stream chunk by chunk and appends tokens to the in flight
    assistant message, which is what produces the typing effect.
+
+## Choosing a model
+
+The page posts to `/api/models`, which lists the models on the server and their
+status. When the user picks another one, the same route asks the server to load
+it and returns immediately. The page then polls every four seconds until the
+model is ready, and holds messages back until then. The choice is saved in
+`localStorage` under `kaggle-model`.
+
+The timeout is long because the first reply after a load compiles GPU code,
+which can take two minutes. Thinking is switched off, or set to low for models
+that always think, because a T4 can spend minutes on it before any text appears.
 
 ## Why the proxy exists
 
@@ -62,9 +74,14 @@ and API key to `localStorage` under `kaggle-api-url` and `kaggle-api-key`, and
 `page.tsx` reads them back on mount. They are sent to the proxy with every
 request and are never persisted server side.
 
-The route handler falls back to `process.env.API_KEY` when the client sends no
-key, which lets a self hosted deployment ship a shared key without changing the
-client.
+The route handler never adds a key of its own. The caller chooses the backend
+URL, so a key read from the server environment would be sent to whatever host
+the caller names.
+
+`src/lib/backend.ts` limits those hosts to ngrok and Cloudflare tunnel domains,
+so the proxy cannot be used to reach private addresses. To allow another host,
+including `localhost` in development, list it in the `ALLOWED_API_HOSTS`
+environment variable, separated by commas.
 
 ## Component structure
 
@@ -100,7 +117,7 @@ user, since a free notebook session expires and cannot stay up permanently.
 
 ## Known constraints
 
-The Kaggle session expires after a fixed run time, so the ngrok URL changes each
-time the notebook restarts and the user must update it in Settings. Conversation
-history is lost on page reload, because nothing is persisted. Only one model is
-wired in, and its name is hardcoded in the route handler.
+The Kaggle session expires after a fixed run time, so the user has to restart the
+notebook, and paste the new URL into Settings if ngrok assigned a different one.
+Conversation history is lost on page reload, because nothing is persisted. Only
+one model fits in GPU memory at a time, so switching means waiting for a load.
