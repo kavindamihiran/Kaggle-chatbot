@@ -1,4 +1,4 @@
-# 🤖 Qwen AI Chat
+# 🤖 Kaggle AI Chat
 
 A sleek, open-source chatbot for open models such as **Qwen4, Gemma 4 and gpt-oss**, hosted free on Kaggle GPU, with a premium Next.js frontend deployable to Vercel.
 

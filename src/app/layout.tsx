@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Qwen AI Chat | Open models on a free GPU",
+  title: "Kaggle AI Chat | Open models on a free GPU",
   description:
     "Chat with open models such as Qwen, Gemma and gpt-oss, running on your own free Kaggle GPU.",
   keywords: ["AI", "chatbot", "open models", "Kaggle", "coding assistant", "LLM"],
   openGraph: {
-    title: "Qwen AI Chat",
+    title: "Kaggle AI Chat",
     description: "Open models running on your own free Kaggle GPU",
     type: "website",
   },

@@ -455,7 +455,7 @@ export default function ChatPage() {
             <IconSpark size={19} />
           </div>
           <div className="header-info">
-            <h1>Qwen AI Chat</h1>
+            <h1>Kaggle AI Chat</h1>
             <span
               className={`status-pill ${modelReady ? "" : isWaiting ? "loading" : "offline"}`}
               title={modelError || modelId || undefined}

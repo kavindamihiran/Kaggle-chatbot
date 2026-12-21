@@ -1,4 +1,4 @@
-# Contributing to Qwen AI Chat
+# Contributing to Kaggle AI Chat
 
 Thanks for taking the time to contribute. This document explains how the
 repository is organised, how to get a local environment running, and what we

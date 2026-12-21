@@ -21,6 +21,8 @@ tokens per second or more on Kaggle's T4 x2.
 - Raised the upstream timeout from 55 seconds to three minutes. The first reply
   after a model loads compiles GPU code and can exceed the old limit.
 - Turned thinking off, or to low where a model has no off switch.
+- Renamed the app from Qwen AI Chat to Kaggle AI Chat, since it is no longer tied
+  to Qwen.
 
 ## 2026-12-22 | Dependency refresh and backend repair
 
