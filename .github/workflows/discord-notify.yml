@@ -31,11 +31,16 @@ jobs:
             exit 0
           fi
 
-          REPO="${{ github.repository }}"
+          # Read event fields from the payload file. Never put them in this script
+          # with an expression: titles, labels and commit messages are written by
+          # other people and would run as shell code.
+          event() { jq -r "$1 // empty" "$GITHUB_EVENT_PATH"; }
+
+          REPO="$GITHUB_REPOSITORY"
           REPO_NAME="${REPO##*/}"
-          REPO_URL="${{ github.event.repository.html_url }}"
-          ACTOR="${{ github.actor }}"
-          EVENT_NAME="${{ github.event_name }}"
+          REPO_URL=$(event .repository.html_url)
+          ACTOR="$GITHUB_ACTOR"
+          EVENT_NAME="$GITHUB_EVENT_NAME"
 
           TITLE=""
           TITLE_URL=""
@@ -45,12 +50,12 @@ jobs:
           case "$EVENT_NAME" in
 
             pull_request)
-              PR_ACTION="${{ github.event.action }}"
-              PR_NUM="${{ github.event.pull_request.number }}"
-              PR_URL="${{ github.event.pull_request.html_url }}"
-              BASE="${{ github.event.pull_request.base.ref }}"
-              HEAD="${{ github.event.pull_request.head.ref }}"
-              MERGED="${{ github.event.pull_request.merged }}"
+              PR_ACTION=$(event .action)
+              PR_NUM=$(event .pull_request.number)
+              PR_URL=$(event .pull_request.html_url)
+              BASE=$(event .pull_request.base.ref)
+              HEAD=$(event .pull_request.head.ref)
+              MERGED=$(event .pull_request.merged)
               TITLE_URL="$PR_URL"
 
               case "$PR_ACTION" in
@@ -76,31 +81,31 @@ jobs:
                   COLOR=15844367 # Gold
                   ;;
                 assigned)
-                  ASSIGNEE="${{ github.event.assignee.login }}"
+                  ASSIGNEE=$(event .assignee.login)
                   TITLE="PR #${PR_NUM} Assigned"
                   DESCRIPTION="**${ACTOR}** assigned **${ASSIGNEE}** to pull request #${PR_NUM} in **${REPO_NAME}**."
                   COLOR=3447003 # Blue
                   ;;
                 unassigned)
-                  ASSIGNEE="${{ github.event.assignee.login }}"
+                  ASSIGNEE=$(event .assignee.login)
                   TITLE="PR #${PR_NUM} Unassigned"
                   DESCRIPTION="**${ACTOR}** removed **${ASSIGNEE}** from pull request #${PR_NUM} in **${REPO_NAME}**."
                   COLOR=9807270 # Grey
                   ;;
                 labeled)
-                  LABEL="${{ github.event.label.name }}"
+                  LABEL=$(event .label.name)
                   TITLE="PR #${PR_NUM} Labeled"
                   DESCRIPTION="**${ACTOR}** added label \`${LABEL}\` to pull request #${PR_NUM} in **${REPO_NAME}**."
                   COLOR=15844367 # Gold
                   ;;
                 unlabeled)
-                  LABEL="${{ github.event.label.name }}"
+                  LABEL=$(event .label.name)
                   TITLE="PR #${PR_NUM} Label Removed"
                   DESCRIPTION="**${ACTOR}** removed label \`${LABEL}\` from pull request #${PR_NUM} in **${REPO_NAME}**."
                   COLOR=9807270 # Grey
                   ;;
                 review_requested)
-                  REVIEWER="${{ github.event.requested_reviewer.login }}"
+                  REVIEWER=$(event .requested_reviewer.login)
                   TITLE="Review Requested on PR #${PR_NUM}"
                   DESCRIPTION="**${ACTOR}** requested a review from **${REVIEWER}** on pull request #${PR_NUM} in **${REPO_NAME}**."
                   COLOR=15844367 # Gold
@@ -109,10 +114,10 @@ jobs:
               ;;
 
             issues)
-              ISSUE_ACTION="${{ github.event.action }}"
-              ISSUE_NUM="${{ github.event.issue.number }}"
-              ISSUE_URL="${{ github.event.issue.html_url }}"
-              ISSUE_TITLE_TEXT="${{ github.event.issue.title }}"
+              ISSUE_ACTION=$(event .action)
+              ISSUE_NUM=$(event .issue.number)
+              ISSUE_URL=$(event .issue.html_url)
+              ISSUE_TITLE_TEXT=$(event .issue.title)
               TITLE_URL="$ISSUE_URL"
 
               case "$ISSUE_ACTION" in
@@ -132,25 +137,25 @@ jobs:
                   COLOR=15158332 # Red
                   ;;
                 assigned)
-                  ASSIGNEE="${{ github.event.assignee.login }}"
+                  ASSIGNEE=$(event .assignee.login)
                   TITLE="Issue #${ISSUE_NUM} Assigned"
                   DESCRIPTION="**${ACTOR}** assigned **${ASSIGNEE}** to issue #${ISSUE_NUM} in **${REPO_NAME}**."
                   COLOR=3447003 # Blue
                   ;;
                 unassigned)
-                  ASSIGNEE="${{ github.event.assignee.login }}"
+                  ASSIGNEE=$(event .assignee.login)
                   TITLE="Issue #${ISSUE_NUM} Unassigned"
                   DESCRIPTION="**${ACTOR}** removed **${ASSIGNEE}** from issue #${ISSUE_NUM} in **${REPO_NAME}**."
                   COLOR=9807270 # Grey
                   ;;
                 labeled)
-                  LABEL="${{ github.event.label.name }}"
+                  LABEL=$(event .label.name)
                   TITLE="Issue #${ISSUE_NUM} Labeled"
                   DESCRIPTION="**${ACTOR}** added label \`${LABEL}\` to issue #${ISSUE_NUM} in **${REPO_NAME}**."
                   COLOR=15844367 # Gold
                   ;;
                 unlabeled)
-                  LABEL="${{ github.event.label.name }}"
+                  LABEL=$(event .label.name)
                   TITLE="Issue #${ISSUE_NUM} Label Removed"
                   DESCRIPTION="**${ACTOR}** removed label \`${LABEL}\` from issue #${ISSUE_NUM} in **${REPO_NAME}**."
                   COLOR=9807270 # Grey
@@ -160,9 +165,8 @@ jobs:
 
             push)
               BRANCH="${GITHUB_REF#refs/heads/}"
-              COMPARE_URL="${{ github.event.compare }}"
-              COMMITS_JSON='${{ toJson(github.event.commits) }}'
-              COUNT=$(echo "$COMMITS_JSON" | jq 'length')
+              COMPARE_URL=$(event .compare)
+              COUNT=$(event '.commits | length')
               PLURAL=$([ "$COUNT" -eq 1 ] && echo "" || echo "s")
 
               TITLE="New Commit${PLURAL} on '${BRANCH}'"
@@ -172,7 +176,7 @@ jobs:
               ;;
 
             create)
-              BRANCH="${{ github.event.ref }}"
+              BRANCH=$(event .ref)
               TITLE="New Branch Created: '${BRANCH}'"
               TITLE_URL="https://github.com/${REPO}/tree/${BRANCH}"
               DESCRIPTION="**${ACTOR}** created branch \`${BRANCH}\` in **${REPO_NAME}**."
@@ -180,7 +184,7 @@ jobs:
               ;;
 
             delete)
-              BRANCH="${{ github.event.ref }}"
+              BRANCH=$(event .ref)
               TITLE="Branch Deleted: '${BRANCH}'"
               TITLE_URL="$REPO_URL"
               DESCRIPTION="**${ACTOR}** deleted branch \`${BRANCH}\` in **${REPO_NAME}**."
@@ -188,7 +192,7 @@ jobs:
               ;;
 
             fork)
-              FORK_URL="${{ github.event.forkee.html_url }}"
+              FORK_URL=$(event .forkee.html_url)
               TITLE="Repository Forked"
               TITLE_URL="$FORK_URL"
               DESCRIPTION="**${ACTOR}** forked **${REPO_NAME}**."
