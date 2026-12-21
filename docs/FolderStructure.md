@@ -18,18 +18,20 @@ Kaggle-chatbot/
 │   ├── next.svg
 │   └── vercel.svg                 Static assets served from the site root
 ├── src/
-│   └── app/
-│       ├── api/
-│       │   └── chat/
-│       │       └── route.ts       POST /api/chat, the streaming proxy to the model
-│       ├── components/
-│       │   ├── CodeCell.tsx       Copyable notebook cell used inside the setup guide
-│       │   ├── Icons.tsx          Inline SVG icon set
-│       │   └── SetupGuide.tsx     In app walkthrough for standing up the Kaggle backend
-│       ├── favicon.ico
-│       ├── globals.css            Design tokens and all component styles
-│       ├── layout.tsx             Root HTML shell and font setup
-│       └── page.tsx               The chat screen and all of its state
+│   ├── app/
+│   │   ├── api/
+│   │   │   └── chat/
+│   │   │       └── route.ts        POST /api/chat, the streaming proxy to the model
+│   │   ├── components/
+│   │   │   ├── CodeCell.tsx       Copyable notebook cell used inside the setup guide
+│   │   │   ├── Icons.tsx          Inline SVG icon set
+│   │   │   └── SetupGuide.tsx     In app walkthrough for standing up the Kaggle backend
+│   │   ├── favicon.ico
+│   │   ├── globals.css            Design tokens and all component styles
+│   │   ├── layout.tsx             Root HTML shell and font setup
+│   │   └── page.tsx               The chat screen and all of its state
+│   └── lib/
+│       └── backend.ts             Validates the model server URL for the proxy
 ├── .gitignore
 ├── CONTRIBUTING.md                How to set up, branch, commit, and open a pull request
 ├── README.md                      Project overview and quick start

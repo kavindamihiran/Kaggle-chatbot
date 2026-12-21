@@ -5,6 +5,7 @@ import {
   useRef,
   useEffect,
   useCallback,
+  useSyncExternalStore,
   KeyboardEvent,
   FormEvent,
 } from "react";
@@ -25,14 +26,42 @@ interface Message {
   content: string;
 }
 
+const SETTINGS_EVENT = "kaggle-settings-change";
+
+function subscribeToSettings(onChange: () => void) {
+  window.addEventListener(SETTINGS_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(SETTINGS_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+/** Read a saved setting; empty during server rendering. */
+function useSavedSetting(key: string) {
+  return useSyncExternalStore(
+    subscribeToSettings,
+    () => localStorage.getItem(key) ?? "",
+    () => "",
+  );
+}
+
+function escapeHtml(text: string) {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
-  const [apiUrl, setApiUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const apiUrl = useSavedSetting("kaggle-api-url");
+  const apiKey = useSavedSetting("kaggle-api-key");
   const [tempApiUrl, setTempApiUrl] = useState("");
   const [tempApiKey, setTempApiKey] = useState("");
   const chatAreaRef = useRef<HTMLDivElement>(null);
@@ -44,6 +73,9 @@ export default function ChatPage() {
   const messagesRef = useRef<Message[]>([]);
   const queueRef = useRef<string[]>([]);
   const processingRef = useRef(false);
+  // The controller of the current run. Clearing the chat replaces it, so a run
+  // whose controller is no longer current must not touch the conversation.
+  const runRef = useRef<AbortController | null>(null);
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -55,19 +87,6 @@ export default function ChatPage() {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
-
-  useEffect(() => {
-    const savedUrl = localStorage.getItem("kaggle-api-url");
-    const savedKey = localStorage.getItem("kaggle-api-key");
-    if (savedUrl) {
-      setApiUrl(savedUrl);
-      setTempApiUrl(savedUrl);
-    }
-    if (savedKey) {
-      setApiKey(savedKey);
-      setTempApiKey(savedKey);
-    }
-  }, []);
 
   const scrollToBottom = () => {
     if (chatAreaRef.current) {
@@ -113,14 +132,15 @@ export default function ChatPage() {
   const saveSettings = () => {
     const url = tempApiUrl.trim();
     const key = tempApiKey.trim();
-    setApiUrl(url);
-    setApiKey(key);
     localStorage.setItem("kaggle-api-url", url);
     localStorage.setItem("kaggle-api-key", key);
+    window.dispatchEvent(new Event(SETTINGS_EVENT));
     setShowSettings(false);
   };
 
   const clearChat = () => {
+    runRef.current?.abort();
+    runRef.current = null;
     queueRef.current = [];
     processingRef.current = false;
     messagesRef.current = [];
@@ -132,6 +152,8 @@ export default function ChatPage() {
     if (processingRef.current) return;
     processingRef.current = true;
     setIsLoading(true);
+    const run = new AbortController();
+    runRef.current = run;
 
     try {
       while (queueRef.current.length > 0) {
@@ -157,7 +179,7 @@ export default function ChatPage() {
           const response = await fetch("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
+            signal: AbortSignal.any([controller.signal, run.signal]),
             body: JSON.stringify({
               messages: apiMessages.map((m) => ({
                 role: m.role,
@@ -198,6 +220,7 @@ export default function ChatPage() {
           try {
             while (true) {
               const { done, value } = await reader.read();
+              if (run.signal.aborted) return;
               if (done) break;
 
               resetChunkTimer();
@@ -223,6 +246,7 @@ export default function ChatPage() {
             );
           }
         } catch (error) {
+          if (run.signal.aborted) return;
           const errMsg =
             error instanceof Error
               ? error.name === "AbortError"
@@ -241,19 +265,17 @@ export default function ChatPage() {
         }
       }
     } finally {
-      // Always reset processing state so future messages are never blocked
-      processingRef.current = false;
-      setIsLoading(false);
+      // Always reset processing state so future messages are never blocked,
+      // unless the chat was cleared and a newer run owns that state.
+      if (runRef.current === run) {
+        runRef.current = null;
+        processingRef.current = false;
+        setIsLoading(false);
 
-      setTimeout(() => {
-        textareaRef.current?.focus();
-        scrollToBottom();
-      }, 100);
-
-      // Safety: if a message was queued between the while-loop exit and
-      // cleanup, kick off another processing run on the next microtask.
-      if (queueRef.current.length > 0) {
-        queueMicrotask(() => processQueue());
+        setTimeout(() => {
+          textareaRef.current?.focus();
+          scrollToBottom();
+        }, 100);
       }
     }
   }, []);
@@ -310,7 +332,7 @@ export default function ChatPage() {
       }
       const lines = part.split("\n");
       return lines.map((line, j) => {
-        let rendered = line.replace(/`([^`]+)`/g, "<code>$1</code>");
+        let rendered = escapeHtml(line).replace(/`([^`]+)`/g, "<code>$1</code>");
         rendered = rendered.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
         rendered = rendered.replace(/\*([^*]+)\*/g, "<em>$1</em>");
         if (!rendered.trim())

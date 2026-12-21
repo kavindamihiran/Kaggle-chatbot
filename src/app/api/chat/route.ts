@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server";
+import { INVALID_BACKEND_URL, resolveBackendUrl } from "@/lib/backend";
 
 export async function POST(req: NextRequest) {
   try {
-    const { messages, apiUrl, apiKey: clientApiKey } = await req.json();
+    const { messages, apiUrl, apiKey = "" } = await req.json();
 
     if (!apiUrl) {
       return new Response(
@@ -14,11 +15,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = clientApiKey || process.env.API_KEY || "";
-
-    let baseUrl = apiUrl.replace(/\/+$/, "");
-    if (!baseUrl.endsWith("/v1")) {
-      baseUrl += "/v1";
+    const baseUrl = resolveBackendUrl(apiUrl);
+    if (!baseUrl) {
+      return new Response(JSON.stringify({ error: INVALID_BACKEND_URL }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
     }
 
     // Abort if the upstream model server doesn't respond within 55 s
@@ -36,6 +38,7 @@ export async function POST(req: NextRequest) {
           "User-Agent": "QwenChatBot/1.0",
         },
         signal: upstream.signal,
+        redirect: "error",
         body: JSON.stringify({
           model: "qwen2.5-coder-14b-instruct",
           messages: [
@@ -116,71 +119,39 @@ export async function POST(req: NextRequest) {
     // Transform the upstream SSE into a clean text stream
     const reader = body.getReader();
     const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
     let buffer = "";
-    let streamDone = false;
 
     const stream = new ReadableStream({
       async pull(controller) {
-        if (streamDone) {
-          controller.close();
-          return;
-        }
-
-        try {
+        // The runtime only calls pull() again after something is enqueued, so
+        // keep reading past chunks that carry no text (role deltas, keep-alive
+        // pings, partial lines). Returning early would stall the reply.
+        while (true) {
           const { done, value } = await reader.read();
+          buffer += done
+            ? decoder.decode()
+            : decoder.decode(value, { stream: true });
 
-          if (done) {
-            // Flush any remaining buffer
-            if (buffer.trim()) {
-              processBuffer(buffer, controller);
-            }
+          const lines = buffer.split("\n");
+          // Keep the last (possibly incomplete) line until more data arrives
+          buffer = done ? "" : lines.pop() || "";
+
+          const { text, finished } = parseLines(lines);
+          if (text) controller.enqueue(encoder.encode(text));
+
+          if (done || finished) {
+            // Close on [DONE] instead of waiting for the upstream connection,
+            // which ngrok often keeps alive.
+            if (finished) reader.cancel().catch(() => {});
             controller.close();
             return;
           }
-
-          buffer += decoder.decode(value, { stream: true });
-
-          // Process complete lines from the buffer
-          const lines = buffer.split("\n");
-          // Keep the last (possibly incomplete) line in the buffer
-          buffer = lines.pop() || "";
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed || !trimmed.startsWith("data: ")) continue;
-
-            const data = trimmed.slice(6);
-            if (data === "[DONE]") {
-              // Model finished, so close the stream immediately instead of
-              // waiting for the upstream HTTP connection to close
-              // (ngrok / vLLM often keep the connection alive).
-              streamDone = true;
-              reader.cancel().catch(() => {});
-              controller.close();
-              return;
-            }
-
-            try {
-              const parsed = JSON.parse(data);
-              const token =
-                parsed.choices?.[0]?.delta?.content ||
-                parsed.choices?.[0]?.text ||
-                "";
-              if (token) {
-                controller.enqueue(new TextEncoder().encode(token));
-              }
-            } catch {
-              // Skip malformed JSON
-            }
-          }
-        } catch (err) {
-          if (!streamDone) {
-            controller.error(err);
-          }
+          if (text) return;
         }
       },
-      cancel() {
-        reader.cancel();
+      cancel(reason) {
+        return reader.cancel(reason);
       },
     });
 
@@ -204,25 +175,22 @@ export async function POST(req: NextRequest) {
   }
 }
 
-function processBuffer(
-  buffer: string,
-  controller: ReadableStreamDefaultController,
-) {
-  const lines = buffer.split("\n");
+/** Collect the text carried by complete SSE lines, stopping at [DONE]. */
+function parseLines(lines: string[]): { text: string; finished: boolean } {
+  let text = "";
   for (const line of lines) {
     const trimmed = line.trim();
-    if (!trimmed || !trimmed.startsWith("data: ")) continue;
+    if (!trimmed.startsWith("data: ")) continue;
+
     const data = trimmed.slice(6);
-    if (data === "[DONE]") continue;
+    if (data === "[DONE]") return { text, finished: true };
+
     try {
-      const parsed = JSON.parse(data);
-      const token =
-        parsed.choices?.[0]?.delta?.content || parsed.choices?.[0]?.text || "";
-      if (token) {
-        controller.enqueue(new TextEncoder().encode(token));
-      }
+      const choice = JSON.parse(data).choices?.[0];
+      text += choice?.delta?.content || choice?.text || "";
     } catch {
-      // skip
+      // Skip malformed JSON
     }
   }
+  return { text, finished: false };
 }
