@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { INVALID_BACKEND_URL, resolveBackendUrl } from "@/lib/backend";
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,9 +15,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let baseUrl = apiUrl.replace(/\/+$/, "");
-    if (!baseUrl.endsWith("/v1")) {
-      baseUrl += "/v1";
+    const baseUrl = resolveBackendUrl(apiUrl);
+    if (!baseUrl) {
+      return new Response(JSON.stringify({ error: INVALID_BACKEND_URL }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
     }
 
     // Abort if the upstream model server doesn't respond within 55 s
@@ -34,6 +38,7 @@ export async function POST(req: NextRequest) {
           "User-Agent": "QwenChatBot/1.0",
         },
         signal: upstream.signal,
+        redirect: "error",
         body: JSON.stringify({
           model: "qwen2.5-coder-14b-instruct",
           messages: [

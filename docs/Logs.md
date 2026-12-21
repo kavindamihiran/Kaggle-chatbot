@@ -33,6 +33,9 @@ Fixed four bugs in the app:
 - The proxy no longer falls back to `process.env.API_KEY`. The caller picks the
   backend URL, so that key could be sent to any host.
 
+The proxy now only calls ngrok and Cloudflare tunnel hosts, plus any listed in
+`ALLOWED_API_HOSTS`. It used to call any address it was given.
+
 ## 2026-09-09 | Discord webhook verified
 
 Confirmed the notification pipeline end to end. The webhook URL was initially

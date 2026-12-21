@@ -66,6 +66,11 @@ The route handler never adds a key of its own. The caller chooses the backend
 URL, so a key read from the server environment would be sent to whatever host
 the caller names.
 
+`src/lib/backend.ts` limits those hosts to ngrok and Cloudflare tunnel domains,
+so the proxy cannot be used to reach private addresses. To allow another host,
+including `localhost` in development, list it in the `ALLOWED_API_HOSTS`
+environment variable, separated by commas.
+
 ## Component structure
 
 `src/app/page.tsx` is the single client component that owns all state: the
