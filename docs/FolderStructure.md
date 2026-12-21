@@ -20,8 +20,10 @@ Kaggle-chatbot/
 ├── src/
 │   ├── app/
 │   │   ├── api/
-│   │   │   └── chat/
-│   │   │       └── route.ts        POST /api/chat, the streaming proxy to the model
+│   │   │   ├── chat/
+│   │   │   │   └── route.ts       POST /api/chat, the streaming proxy to the model
+│   │   │   └── models/
+│   │   │       └── route.ts       POST /api/models, lists and loads models
 │   │   ├── components/
 │   │   │   ├── CodeCell.tsx       Copyable notebook cell used inside the setup guide
 │   │   │   ├── Icons.tsx          Inline SVG icon set

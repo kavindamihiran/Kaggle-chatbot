@@ -3,22 +3,39 @@
 import CodeCell from "./CodeCell";
 import { IconClose, IconExternal } from "./Icons";
 
-const CELL_1 = `# Cell 1: install dependencies & download the model
-!pip uninstall -y llama-cpp-python
-!pip install pyngrok openai huggingface_hub -q
-# The cu130 wheels match Kaggle's CUDA 13. --only-binary stops pip from
-# building a newer source release without GPU support.
-!pip install "llama-cpp-python[server]" --only-binary llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu130 -q --no-cache-dir
+const CELL_1 = `# Cell 1: download the model server & the models
+!pip install pyngrok huggingface_hub -q
 
-from huggingface_hub import hf_hub_download
+import glob, os, subprocess, tarfile, urllib.request
+from huggingface_hub import snapshot_download
 
-print("Downloading model...")
-model_path = hf_hub_download(
-    repo_id="Qwen/Qwen2.5-Coder-14B-Instruct-GGUF",
-    filename="qwen2.5-coder-14b-instruct-q4_k_m.gguf",
-    cache_dir="/kaggle/working/models"
-)
-print("Model downloaded:", model_path)`;
+# Name shown in the chat: (Hugging Face repo, file to download).
+# The first model loads at startup. Add or remove lines to change the list.
+MODELS = {
+    "Qwen4-35B-A3B": ("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q4_K_M/*.gguf"),
+    "gpt-oss-20b": ("ggml-org/gpt-oss-20b-GGUF", "gpt-oss-20b-MXFP4.gguf"),
+    "Gemma-4-26B": ("unsloth/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"),
+    # Slower, about 14 tokens per second:
+    # "Muse-Glimmer-1.5-30B": ("unsloth/Muse-Glimmer-1.5-30B-GGUF", "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"),
+    # "Qwen3.8-27B": ("unsloth/Qwen3.8-27B-GGUF", "Qwen3.8-27B-UD-Q4_K_M.gguf"),
+}
+
+# Keep the CUDA 12.8 build: the 13.5 one crashes on Kaggle's GPU driver.
+VERSION = "b13584"
+for part in ("llama", "cudart-llama"):
+    name = f"{part}-{VERSION}-bin-ubuntu-cuda-12.8-x64.tar.gz"
+    urllib.request.urlretrieve(f"https://github.com/ggml-org/llama.cpp/releases/download/{VERSION}/{name}", "/tmp/server.tar.gz")
+    tarfile.open("/tmp/server.tar.gz").extractall("/tmp/llama", filter="data")
+
+with open("/tmp/models.ini", "w") as presets:
+    print("version = 1", file=presets)
+    for i, (name, (repo, pattern)) in enumerate(MODELS.items()):
+        print("Downloading", name)
+        folder = snapshot_download(repo, allow_patterns=[pattern], cache_dir="/tmp/models")
+        print(f"[{name}]", file=presets)
+        print("model =", sorted(glob.glob(f"{folder}/{pattern}"))[0], file=presets)
+        print("load-on-startup =", "true" if i == 0 else "false", file=presets)
+print("Models ready:", ", ".join(MODELS))`;
 
 const CELL_2 = `# Cell 2: open the ngrok tunnel
 from pyngrok import ngrok
@@ -37,43 +54,51 @@ print("API KEY:", API_KEY)
 print("=" * 60)`;
 
 const CELL_3 = `# Cell 3: start the model server
-import subprocess, os
+server_path = glob.glob("/tmp/llama/**/llama-server", recursive=True)[0]
+libraries = {os.path.dirname(p) for p in glob.glob("/tmp/llama/**/*.so*", recursive=True)}
 
 server = subprocess.Popen([
-    "python", "-m", "llama_cpp.server",
-    "--model", model_path,
-    "--host", "0.0.0.0",
+    server_path,
+    "--models-preset", "/tmp/models.ini",
+    "--models-max", "1",       # one model in GPU memory at a time
+    "--ctx-size", "16384",
+    "--parallel", "1",
     "--port", "8000",
-    "--n_gpu_layers", "-1",
-    "--n_ctx", "8192",
-    "--chat_format", "chatml-function-calling",
-    "--api_key", API_KEY,
+    "--api-key", API_KEY,
 ],
     stdout=open("/tmp/llm_server.log", "w"),
     stderr=subprocess.STDOUT,
-    env={**os.environ, "CUDA_VISIBLE_DEVICES": "0,1"}
+    env={**os.environ, "LD_LIBRARY_PATH": ":".join(libraries)}
 )
-print("Starting server... (30-60 seconds)")`;
+print("Starting server...")`;
 
-const CELL_4 = `# Cell 4: wait until the server answers
+const CELL_4 = `# Cell 4: wait until the first model answers
 import requests, time
 
-for i in range(60):
+first_model = next(iter(MODELS))
+for i in range(120):
     try:
-        r = requests.get(
-            "http://localhost:8000/v1/models",
+        # The first reply also compiles GPU code, so it can take two minutes.
+        r = requests.post(
+            "http://localhost:8000/v1/chat/completions",
             headers={"Authorization": "Bearer " + API_KEY},
-            timeout=5
+            json={"model": first_model, "max_tokens": 8,
+                  "messages": [{"role": "user", "content": "Hi"}]},
+            timeout=600
         )
         if r.status_code == 200:
             print("SERVER IS READY")
             print("URL:", public_url_str)
             print("Key:", API_KEY)
             break
-    except Exception:
+    except requests.RequestException:
         pass
-    print("Loading... (" + str((i + 1) * 3) + "s)")
-    time.sleep(3)`;
+    if server.poll() is not None:
+        print("The server stopped. Last log lines:")
+        print(open("/tmp/llm_server.log").read()[-2000:])
+        break
+    print("Loading", first_model, "...")
+    time.sleep(5)`;
 
 export default function SetupGuide({
   onClose,
@@ -93,10 +118,10 @@ export default function SetupGuide({
       >
         <header className="modal-head">
           <div>
-            <h2>Run the model on Kaggle</h2>
+            <h2>Run the models on Kaggle</h2>
             <p className="modal-desc">
               Kaggle gives you a free T4 GPU for up to 12 hours a session. You
-              run the model there and point this chat at it, with nothing to install
+              run the models there and point this chat at it, with nothing to install
               locally.
             </p>
           </div>
@@ -164,6 +189,8 @@ export default function SetupGuide({
               <p>
                 Paste each into its own cell. Set <code>NGROK_TOKEN</code> and
                 pick your own <code>API_KEY</code> in cell 2 before running it.
+                Cell 1 downloads about 65 GB, so the whole setup takes ten
+                minutes or more.
               </p>
               <CodeCell label="Cell 1 · install & download" code={CELL_1} />
               <CodeCell label="Cell 2 · tunnel" code={CELL_2} />
@@ -193,8 +220,8 @@ export default function SetupGuide({
               <div>
                 <dt>The URL changed after a restart</dt>
                 <dd>
-                  Expected, since a free ngrok tunnel gets a new URL each run. Paste
-                  the new one into Settings.
+                  ngrok can give you a new URL. Paste the one cell 4 prints into
+                  Settings.
                 </dd>
               </div>
               <div>
@@ -205,10 +232,18 @@ export default function SetupGuide({
                 </dd>
               </div>
               <div>
-                <dt>Using a different model</dt>
+                <dt>Switching models</dt>
                 <dd>
-                  Change <code>repo_id</code> and <code>filename</code> in cell 1
-                  to any GGUF model on Hugging Face that fits in GPU memory.
+                  Pick one from the list in the header. Loading it takes one to
+                  four minutes, and its first reply can take up to two more.
+                </dd>
+              </div>
+              <div>
+                <dt>Using other models</dt>
+                <dd>
+                  Edit <code>MODELS</code> in cell 1. Any GGUF model on Hugging
+                  Face works if it fits in the 29 GB of GPU memory. Fewer
+                  models means a faster setup.
                 </dd>
               </div>
             </dl>
