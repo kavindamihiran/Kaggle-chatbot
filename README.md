@@ -165,7 +165,8 @@ for i in range(120):
 1. Open your deployed Vercel site
 2. Click **⚙️ Settings**
 3. Paste your **ngrok URL** and **API Key**
-4. Start chatting!
+4. Pick a model from the list in the header
+5. Start chatting!
 
 ---
 
@@ -193,7 +194,10 @@ chatbot/
 │   ├── api/models/route.ts # Lists and switches models
 │   ├── globals.css          # Dark theme + animations
 │   ├── layout.tsx           # Root layout + SEO
+│   ├── components/          # Setup guide, code cells, icons
 │   └── page.tsx             # Chat UI + settings modal
+├── src/lib/backend.ts       # Checks the model server URL
+├── docs/                    # Architecture, tech stack, change log
 ├── .gitignore
 ├── package.json
 └── README.md
@@ -204,7 +208,10 @@ chatbot/
 ## ❓ FAQ
 
 **Q: The ngrok URL changed after I restarted the notebook?**
-A: That's normal. Just open Settings (⚙️) and paste the new URL.
+A: ngrok can give you a new one. Open Settings (⚙️) and paste the URL Cell 4 prints.
+
+**Q: Can I use a tunnel or domain other than ngrok?**
+A: Cloudflare quick tunnels (`trycloudflare.com`) work too. For any other host, including `localhost`, set the `ALLOWED_API_HOSTS` environment variable on the server to a comma-separated list of hostnames.
 
 **Q: Which models are included?**
 A: Measured on Kaggle's T4 x2 GPU:

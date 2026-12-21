@@ -117,7 +117,7 @@ user, since a free notebook session expires and cannot stay up permanently.
 
 ## Known constraints
 
-The Kaggle session expires after a fixed run time, so the ngrok URL changes each
-time the notebook restarts and the user must update it in Settings. Conversation
-history is lost on page reload, because nothing is persisted. Only one model is
-wired in, and its name is hardcoded in the route handler.
+The Kaggle session expires after a fixed run time, so the user has to restart the
+notebook, and paste the new URL into Settings if ngrok assigned a different one.
+Conversation history is lost on page reload, because nothing is persisted. Only
+one model fits in GPU memory at a time, so switching means waiting for a load.
