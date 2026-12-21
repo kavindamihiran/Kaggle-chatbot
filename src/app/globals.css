@@ -166,6 +166,10 @@ textarea {
   border: 1px solid var(--line-accent);
 }
 
+.header-info {
+  min-width: 0;
+}
+
 .header-info h1 {
   font-family: var(--font-display);
   font-size: 15px;
@@ -206,6 +210,47 @@ textarea {
 .status-pill.offline .status-dot {
   background: var(--text-3);
   box-shadow: 0 0 0 3px rgba(109, 110, 122, 0.16);
+}
+
+.status-pill.loading .status-dot {
+  background: var(--accent-hi);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+  animation: typing 1.3s infinite;
+}
+
+.status-pill {
+  max-width: 100%;
+}
+
+.status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-select {
+  height: 36px;
+  max-width: 210px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.model-select:focus-visible {
+  outline: none;
+  border-color: var(--line-accent);
+  box-shadow: var(--ring);
+}
+
+.model-select:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Buttons */
@@ -1048,7 +1093,13 @@ textarea {
    ============================================================ */
 @media (max-width: 720px) {
   .header {
+    flex-wrap: wrap;
+    gap: 8px;
     padding: 12px 16px;
+  }
+
+  .header-left {
+    flex: 1;
   }
 
   .ghost-btn .label {
@@ -1059,6 +1110,17 @@ textarea {
     width: 36px;
     padding: 0;
     justify-content: center;
+  }
+
+  /* Give the model picker its own row under the title and buttons. */
+  .header-actions {
+    display: contents;
+  }
+
+  .model-select {
+    order: 1;
+    flex: 1 0 100%;
+    max-width: none;
   }
 
   .chat-area {

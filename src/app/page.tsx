@@ -21,6 +21,11 @@ import {
   IconUser,
 } from "./components/Icons";
 
+interface Model {
+  id: string;
+  status: string;
+}
+
 interface Message {
   role: "user" | "assistant";
   content: string;
@@ -46,6 +51,15 @@ function useSavedSetting(key: string) {
   );
 }
 
+/** Shorten a model id, which may be a file path or a repo name, for display. */
+function modelName(id: string) {
+  const base = id.split("/").pop() ?? id;
+  return base
+    .replace(/\.gguf$/i, "")
+    .replace(/[-_]GGUF\b/i, "")
+    .replace(/:.*$/, "");
+}
+
 function escapeHtml(text: string) {
   return text
     .replace(/&/g, "&amp;")
@@ -62,6 +76,9 @@ export default function ChatPage() {
   const [showGuide, setShowGuide] = useState(false);
   const apiUrl = useSavedSetting("kaggle-api-url");
   const apiKey = useSavedSetting("kaggle-api-key");
+  const savedModel = useSavedSetting("kaggle-model");
+  const [models, setModels] = useState<Model[]>([]);
+  const [modelError, setModelError] = useState("");
   const [tempApiUrl, setTempApiUrl] = useState("");
   const [tempApiKey, setTempApiKey] = useState("");
   const chatAreaRef = useRef<HTMLDivElement>(null);
@@ -70,6 +87,7 @@ export default function ChatPage() {
   // Refs to avoid stale closures
   const apiUrlRef = useRef(apiUrl);
   const apiKeyRef = useRef(apiKey);
+  const modelRef = useRef("");
   const messagesRef = useRef<Message[]>([]);
   const queueRef = useRef<string[]>([]);
   const processingRef = useRef(false);
@@ -87,6 +105,80 @@ export default function ChatPage() {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  // Prefer the user's choice, then whatever the server already has in memory.
+  const model =
+    models.find((m) => m.id === savedModel) ??
+    models.find((m) => m.status === "loaded" || m.status === "loading") ??
+    models[0];
+  const modelId = model?.id ?? "";
+  const modelReady = model?.status === "loaded" || model?.status === "sleeping";
+  useEffect(() => {
+    modelRef.current = modelId;
+  }, [modelId]);
+
+  const refreshModels = useCallback(
+    async (signal?: AbortSignal, load?: string) => {
+      try {
+        const res = await fetch("/api/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiUrl, apiKey, load }),
+          signal,
+        });
+        const data = await res.json();
+        if (signal?.aborted) return;
+        setModels(res.ok ? data.models : []);
+        setModelError(res.ok ? "" : data.error);
+      } catch {
+        if (signal?.aborted) return;
+        setModels([]);
+        setModelError("App server unreachable");
+      }
+    },
+    [apiUrl, apiKey],
+  );
+
+  // Check the server on connect, then often while a model loads and slowly
+  // after that, so an ended Kaggle session shows up in the header.
+  const isWaiting = !!model && !modelReady && model.status !== "failed";
+  // A new notebook session may not have the user's saved model in memory yet.
+  const modelToLoad = model?.status === "unloaded" ? modelId : undefined;
+  useEffect(() => {
+    if (!apiUrl) return;
+    const controller = new AbortController();
+    const check = () => refreshModels(controller.signal, modelToLoad);
+    const first = setTimeout(check, 0);
+    const timer = setInterval(check, isWaiting ? 4000 : 60000);
+    return () => {
+      controller.abort();
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [apiUrl, refreshModels, isWaiting, modelToLoad]);
+
+  const chooseModel = (id: string) => {
+    localStorage.setItem("kaggle-model", id);
+    window.dispatchEvent(new Event(SETTINGS_EVENT));
+    setModels((list) =>
+      list.map((m) =>
+        m.id === id && m.status !== "loaded" ? { ...m, status: "loading" } : m,
+      ),
+    );
+    refreshModels(undefined, id);
+  };
+
+  const statusText = !apiUrl
+    ? "Not connected"
+    : modelError
+      ? modelError
+      : !model
+        ? "Connecting"
+        : model.status === "failed"
+          ? `${modelName(modelId)} failed to load`
+          : modelReady
+            ? modelName(modelId)
+            : `Loading ${modelName(modelId)}`;
 
   const scrollToBottom = () => {
     if (chatAreaRef.current) {
@@ -172,9 +264,10 @@ export default function ChatPage() {
         const assistantIdx = withAssistant.length - 1;
 
         try {
-          // Abort if the request takes longer than 60 seconds
+          // Abort if no response starts. Longer than the proxy timeout, so the
+          // proxy gets to explain what went wrong.
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 60000);
+          const timeoutId = setTimeout(() => controller.abort(), 200000);
 
           const response = await fetch("/api/chat", {
             method: "POST",
@@ -187,6 +280,7 @@ export default function ChatPage() {
               })),
               apiUrl: apiUrlRef.current,
               apiKey: apiKeyRef.current,
+              model: modelRef.current,
             }),
           });
 
@@ -209,14 +303,15 @@ export default function ChatPage() {
           const decoder = new TextDecoder();
           let fullContent = "";
 
-          // Safety: if no chunk arrives for 30 s, assume the stream stalled.
+          // Safety: assume the stream stalled if chunks stop for two minutes. A
+          // freshly loaded model can pause mid reply to compile GPU code.
           let chunkTimer: ReturnType<typeof setTimeout> | null = null;
-          const resetChunkTimer = () => {
+          const resetChunkTimer = (limit = 120000) => {
             if (chunkTimer) clearTimeout(chunkTimer);
-            chunkTimer = setTimeout(() => reader.cancel(), 30000);
+            chunkTimer = setTimeout(() => reader.cancel(), limit);
           };
 
-          resetChunkTimer();
+          resetChunkTimer(180000);
           try {
             while (true) {
               const { done, value } = await reader.read();
@@ -250,7 +345,7 @@ export default function ChatPage() {
           const errMsg =
             error instanceof Error
               ? error.name === "AbortError"
-                ? "Request timed out (60 s). The model server may be overloaded. Try again."
+                ? "Request timed out. The model server may be overloaded. Try again."
                 : error.message
               : "An unknown error occurred";
           const updated = [...messagesRef.current];
@@ -282,7 +377,8 @@ export default function ChatPage() {
 
   const sendMessage = async (text?: string) => {
     const msgText = (text || input).trim();
-    if (!msgText) return;
+    // A loading model would hold the request until it times out.
+    if (!msgText || isWaiting) return;
 
     if (!apiUrlRef.current) {
       openSettings();
@@ -359,14 +455,34 @@ export default function ChatPage() {
             <IconSpark size={19} />
           </div>
           <div className="header-info">
-            <h1>Qwen AI Chat</h1>
-            <span className={`status-pill ${apiUrl ? "" : "offline"}`}>
+            <h1>Kaggle AI Chat</h1>
+            <span
+              className={`status-pill ${modelReady ? "" : isWaiting ? "loading" : "offline"}`}
+              title={modelError || modelId || undefined}
+              role="status"
+            >
               <span className="status-dot" />
-              {apiUrl ? "Qwen2.5-Coder-14B · Kaggle T4" : "Not connected"}
+              <span className="status-text">{statusText}</span>
             </span>
           </div>
         </div>
         <div className="header-actions">
+          {models.length > 1 && (
+            <select
+              className="model-select"
+              id="model-select"
+              aria-label="Model"
+              value={modelId}
+              disabled={isLoading}
+              onChange={(e) => chooseModel(e.target.value)}
+            >
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {modelName(m.id)}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             className="ghost-btn"
             onClick={() => setShowGuide(true)}
@@ -401,13 +517,15 @@ export default function ChatPage() {
           <div className="welcome">
             <span className="welcome-badge">
               <IconSpark size={14} />
-              Qwen2.5-Coder-14B-Instruct
+              {model ? modelName(modelId) : "Open models, your notebook"}
             </span>
-            <h2>Your own coding model, running on a free Kaggle GPU</h2>
+            <h2>Your own AI models, running on a free Kaggle GPU</h2>
             <p>
-              {apiUrl
+              {modelReady
                 ? "Connected and ready. Ask a question, paste code, or start from one of these."
-                : "Start the notebook on Kaggle, then paste its ngrok URL and key into Settings. The guide walks through both."}
+                : isWaiting
+                  ? "Connected. The model is loading into GPU memory, which can take a minute or two."
+                  : "Start the notebook on Kaggle, then paste its ngrok URL and key into Settings. The guide walks through both."}
             </p>
             {!apiUrl && (
               <div className="welcome-cta">
@@ -473,9 +591,11 @@ export default function ChatPage() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
-              apiUrl
-                ? "Ask anything. Shift + Enter for a new line"
-                : "Connect your Kaggle notebook first to start chatting"
+              isWaiting
+                ? `Loading ${modelName(modelId)}. This can take a minute or two`
+                : apiUrl
+                  ? "Ask anything. Shift + Enter for a new line"
+                  : "Connect your Kaggle notebook first to start chatting"
             }
             rows={1}
             disabled={false}
@@ -484,7 +604,7 @@ export default function ChatPage() {
           <button
             type="submit"
             className="send-btn"
-            disabled={!input.trim()}
+            disabled={!input.trim() || isWaiting}
             aria-label="Send message"
             id="send-btn"
           >
@@ -559,7 +679,7 @@ export default function ChatPage() {
                 >
                   Open the Kaggle setup guide
                 </button>{" "}
-                (four cells, about five minutes).
+                (four cells, ten minutes or more).
               </span>
             </div>
 

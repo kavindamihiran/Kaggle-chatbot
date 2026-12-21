@@ -1,9 +1,14 @@
 import { NextRequest } from "next/server";
 import { INVALID_BACKEND_URL, resolveBackendUrl } from "@/lib/backend";
 
+// The first reply after a model loads can take two minutes, while the notebook
+// compiles GPU code.
+const UPSTREAM_TIMEOUT_MS = 180_000;
+export const maxDuration = 300;
+
 export async function POST(req: NextRequest) {
   try {
-    const { messages, apiUrl, apiKey = "" } = await req.json();
+    const { messages, apiUrl, apiKey = "", model = "" } = await req.json();
 
     if (!apiUrl) {
       return new Response(
@@ -23,9 +28,9 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Abort if the upstream model server doesn't respond within 55 s
+    // Abort if the upstream model server doesn't start to respond in time
     const upstream = new AbortController();
-    const upstreamTimeout = setTimeout(() => upstream.abort(), 55000);
+    const upstreamTimeout = setTimeout(() => upstream.abort(), UPSTREAM_TIMEOUT_MS);
 
     let response: Response;
     try {
@@ -35,21 +40,22 @@ export async function POST(req: NextRequest) {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
           "ngrok-skip-browser-warning": "true",
-          "User-Agent": "QwenChatBot/1.0",
+          "User-Agent": "KaggleChatbot/1.0",
         },
         signal: upstream.signal,
         redirect: "error",
         body: JSON.stringify({
-          model: "qwen2.5-coder-14b-instruct",
+          model,
           messages: [
             {
               role: "system",
               content:
-                "You are a helpful AI assistant powered by Qwen2.5-Coder-14B. You are knowledgeable, concise, and friendly. Format your responses using markdown when appropriate.",
+                "You are a helpful AI assistant. You are knowledgeable, concise, and friendly. Format your responses using markdown when appropriate.",
             },
             ...messages,
           ],
-          max_tokens: 2048,
+          max_tokens: 4096,
+          ...thinkingOptions(model),
           temperature: 0.7,
           stream: true,
         }),
@@ -61,7 +67,7 @@ export async function POST(req: NextRequest) {
       return new Response(
         JSON.stringify({
           error: isTimeout
-            ? "Model server timed out (55 s). Make sure your Kaggle notebook is still running."
+            ? "Model server timed out (3 min). Make sure your Kaggle notebook is still running."
             : `Cannot reach the model server: ${
                 fetchErr instanceof Error ? fetchErr.message : "unknown error"
               }`,
@@ -173,6 +179,17 @@ export async function POST(req: NextRequest) {
       { status: 503, headers: { "Content-Type": "application/json" } },
     );
   }
+}
+
+/**
+ * Keep thinking short, since it can take minutes on a T4 before any text
+ * appears. gpt-oss and Muse always think, so they get the lowest effort. Other
+ * models can turn it off. Send only one setting: Qwen4 rejects both together.
+ */
+function thinkingOptions(model: unknown) {
+  return /gpt-oss|muse/i.test(String(model))
+    ? { reasoning_effort: "low" }
+    : { chat_template_kwargs: { enable_thinking: false } };
 }
 
 /** Collect the text carried by complete SSE lines, stopping at [DONE]. */

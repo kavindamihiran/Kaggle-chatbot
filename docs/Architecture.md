@@ -10,8 +10,8 @@ a Kaggle notebook holds the model.
   Browser                    Vercel                      Kaggle
 +-------------+         +----------------+         +-------------------+
 |             |  POST   |                |  POST   |                   |
-|  page.tsx   +-------->+  /api/chat     +-------->+  Qwen2.5-Coder    |
-|  chat UI    |         |  route handler |         |  14B + ngrok      |
+|  page.tsx   +-------->+  /api/chat     +-------->+  llama-server     |
+|  chat UI    |         |  route handler |         |  models + ngrok   |
 |             +<--------+                +<--------+                   |
 +------+------+  stream +----------------+  stream +-------------------+
        |
@@ -25,18 +25,30 @@ a Kaggle notebook holds the model.
 1. The user types a message. `src/app/page.tsx` appends it to the local
    `messages` array and renders it immediately, so the UI never waits on the
    network to feel responsive.
-2. The page posts `{ messages, apiUrl, apiKey }` to `/api/chat`. The URL and key
+2. The page posts `{ messages, apiUrl, apiKey, model }` to `/api/chat`. The URL and key
    come from `localStorage`, not from the server.
 3. The route handler validates that `apiUrl` is present, normalises it by
    stripping trailing slashes and appending `/v1` if missing, then issues an
    OpenAI compatible `POST /v1/chat/completions` to the model server.
-4. The upstream request carries a 55 second `AbortController` timeout, a bearer
+4. The upstream request carries a three minute `AbortController` timeout, a bearer
    token, and the `ngrok-skip-browser-warning` header that the free ngrok tier
    requires before it will return content instead of an interstitial page.
 5. The model streams server sent events back. The route handler forwards that
    stream to the browser without buffering it.
 6. The page reads the stream chunk by chunk and appends tokens to the in flight
    assistant message, which is what produces the typing effect.
+
+## Choosing a model
+
+The page posts to `/api/models`, which lists the models on the server and their
+status. When the user picks another one, the same route asks the server to load
+it and returns immediately. The page then polls every four seconds until the
+model is ready, and holds messages back until then. The choice is saved in
+`localStorage` under `kaggle-model`.
+
+The timeout is long because the first reply after a load compiles GPU code,
+which can take two minutes. Thinking is switched off, or set to low for models
+that always think, because a T4 can spend minutes on it before any text appears.
 
 ## Why the proxy exists
 
